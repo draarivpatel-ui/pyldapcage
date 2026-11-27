@@ -1,0 +1,63 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyldapcage"
+version = "1.0.0"
+description = "Zero-dependency LDAP injection, RFC 4514 DN, RFC 4515 filter, and RFC 4516 URL security firewall"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+authors = [{ name = "draarivpatel-ui contributors" }]
+keywords = [
+    "ldap",
+    "ldap-injection",
+    "cwe-90",
+    "rfc4514",
+    "rfc4515",
+    "rfc4516",
+    "active-directory",
+    "openldap",
+    "authentication",
+    "ssrf",
+    "security",
+    "firewall",
+]
+classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Security",
+    "Topic :: Software Development :: Libraries :: Python Modules",
+    "Topic :: System :: Networking",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.scripts]
+pyldapcage = "pyldapcage.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/draarivpatel-ui/pyldapcage"
+Repository = "https://github.com/draarivpatel-ui/pyldapcage"
+Issues = "https://github.com/draarivpatel-ui/pyldapcage/issues"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+include-package-data = true
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["pyldapcage*"]
+exclude = ["tests*"]
+
+[tool.setuptools.package-data]
+pyldapcage = ["py.typed"]

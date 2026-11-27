@@ -1,0 +1,142 @@
+"""Typed errors and stable public codes for pyldapcage."""
+
+from __future__ import annotations
+
+from types import MappingProxyType
+from typing import Any, Mapping, Optional
+
+from ._freeze import freeze_value
+
+INPUT_TYPE = "PYLDAPCAGE_INPUT_TYPE"
+INPUT_TOO_LARGE = "PYLDAPCAGE_INPUT_TOO_LARGE"
+INVALID_UTF8 = "PYLDAPCAGE_INVALID_UTF8"
+FILTER_SYNTAX = "PYLDAPCAGE_FILTER_SYNTAX"
+FILTER_UNSAFE = "PYLDAPCAGE_FILTER_UNSAFE"
+FILTER_TEMPLATE = "PYLDAPCAGE_FILTER_TEMPLATE"
+DN_SYNTAX = "PYLDAPCAGE_DN_SYNTAX"
+DN_UNSAFE = "PYLDAPCAGE_DN_UNSAFE"
+URL_SYNTAX = "PYLDAPCAGE_URL_SYNTAX"
+URL_UNSAFE = "PYLDAPCAGE_URL_UNSAFE"
+POLICY_ERROR = "PYLDAPCAGE_POLICY_ERROR"
+
+_ERROR_NAMES = (
+    "INPUT_TYPE",
+    "INPUT_TOO_LARGE",
+    "INVALID_UTF8",
+    "FILTER_SYNTAX",
+    "FILTER_UNSAFE",
+    "FILTER_TEMPLATE",
+    "DN_SYNTAX",
+    "DN_UNSAFE",
+    "URL_SYNTAX",
+    "URL_UNSAFE",
+    "POLICY_ERROR",
+)
+
+ERROR_CODES = MappingProxyType({name: globals()[name] for name in _ERROR_NAMES})
+
+FINDING_CODES = MappingProxyType({
+    "FILTER_SYNTAX": "PYLDAPCAGE_FILTER_SYNTAX",
+    "FILTER_TOO_LONG": "PYLDAPCAGE_FILTER_TOO_LONG",
+    "FILTER_TOO_DEEP": "PYLDAPCAGE_FILTER_TOO_DEEP",
+    "FILTER_TOO_MANY_CLAUSES": "PYLDAPCAGE_FILTER_TOO_MANY_CLAUSES",
+    "FILTER_TOO_MANY_WILDCARDS": "PYLDAPCAGE_FILTER_TOO_MANY_WILDCARDS",
+    "FILTER_TAUTOLOGY": "PYLDAPCAGE_FILTER_TAUTOLOGY",
+    "FILTER_NEGATED_TAUTOLOGY": "PYLDAPCAGE_FILTER_NEGATED_TAUTOLOGY",
+    "FILTER_WILDCARD_ONLY": "PYLDAPCAGE_FILTER_WILDCARD_ONLY",
+    "FILTER_OR_BROADENS_SCOPE": "PYLDAPCAGE_FILTER_OR_BROADENS_SCOPE",
+    "FILTER_LEADING_WILDCARD": "PYLDAPCAGE_FILTER_LEADING_WILDCARD",
+    "FILTER_BLIND_EXFILTRATION": "PYLDAPCAGE_FILTER_BLIND_EXFILTRATION",
+    "FILTER_SENSITIVE_ATTRIBUTE": "PYLDAPCAGE_FILTER_SENSITIVE_ATTRIBUTE",
+    "FILTER_ATTRIBUTE_DENIED": "PYLDAPCAGE_FILTER_ATTRIBUTE_DENIED",
+    "FILTER_ATTRIBUTE_NOT_ALLOWED": "PYLDAPCAGE_FILTER_ATTRIBUTE_NOT_ALLOWED",
+    "FILTER_EXTENSIBLE_MATCH_DENIED": "PYLDAPCAGE_FILTER_EXTENSIBLE_MATCH_DENIED",
+    "FILTER_DN_MATCHING_DENIED": "PYLDAPCAGE_FILTER_DN_MATCHING_DENIED",
+    "FILTER_MATCHING_RULE_NOT_ALLOWED": "PYLDAPCAGE_FILTER_MATCHING_RULE_NOT_ALLOWED",
+    "FILTER_DANGEROUS_MATCHING_RULE": "PYLDAPCAGE_FILTER_DANGEROUS_MATCHING_RULE",
+    "FILTER_NUL_BYTE": "PYLDAPCAGE_FILTER_NUL_BYTE",
+    "FILTER_CONTROL_CHARACTER": "PYLDAPCAGE_FILTER_CONTROL_CHARACTER",
+    "DN_SYNTAX": "PYLDAPCAGE_DN_SYNTAX",
+    "DN_TOO_LONG": "PYLDAPCAGE_DN_TOO_LONG",
+    "DN_TOO_MANY_RDNS": "PYLDAPCAGE_DN_TOO_MANY_RDNS",
+    "DN_TOO_MANY_MULTIVALUED": "PYLDAPCAGE_DN_TOO_MANY_MULTIVALUED",
+    "DN_MULTIVALUED_RDN": "PYLDAPCAGE_DN_MULTIVALUED_RDN",
+    "DN_VALUE_TOO_LONG": "PYLDAPCAGE_DN_VALUE_TOO_LONG",
+    "DN_ATTRIBUTE_DENIED": "PYLDAPCAGE_DN_ATTRIBUTE_DENIED",
+    "DN_ATTRIBUTE_NOT_ALLOWED": "PYLDAPCAGE_DN_ATTRIBUTE_NOT_ALLOWED",
+    "DN_SENSITIVE_ATTRIBUTE": "PYLDAPCAGE_DN_SENSITIVE_ATTRIBUTE",
+    "DN_CONTROL_CHARACTER": "PYLDAPCAGE_DN_CONTROL_CHARACTER",
+    "DN_NUL_BYTE": "PYLDAPCAGE_DN_NUL_BYTE",
+    "DN_OUTSIDE_BASE": "PYLDAPCAGE_DN_OUTSIDE_BASE",
+    "URL_SYNTAX": "PYLDAPCAGE_URL_SYNTAX",
+    "URL_TOO_LONG": "PYLDAPCAGE_URL_TOO_LONG",
+    "URL_CLEARTEXT": "PYLDAPCAGE_URL_CLEARTEXT",
+    "URL_LDAPI_BLOCKED": "PYLDAPCAGE_URL_LDAPI_BLOCKED",
+    "URL_CREDENTIALS": "PYLDAPCAGE_URL_CREDENTIALS",
+    "URL_CONTROL_CHARACTER": "PYLDAPCAGE_URL_CONTROL_CHARACTER",
+    "URL_HOST_MISSING": "PYLDAPCAGE_URL_HOST_MISSING",
+    "URL_HOST_INVALID": "PYLDAPCAGE_URL_HOST_INVALID",
+    "URL_UNTRUSTED_HOST": "PYLDAPCAGE_URL_UNTRUSTED_HOST",
+    "URL_CLOUD_METADATA": "PYLDAPCAGE_URL_CLOUD_METADATA",
+    "URL_NUMERIC_HOST_ENCODING": "PYLDAPCAGE_URL_NUMERIC_HOST_ENCODING",
+    "URL_INTERNATIONALIZED_HOST": "PYLDAPCAGE_URL_INTERNATIONALIZED_HOST",
+    "URL_EXTENSION_DENIED": "PYLDAPCAGE_URL_EXTENSION_DENIED",
+    "URL_CRITICAL_EXTENSION": "PYLDAPCAGE_URL_CRITICAL_EXTENSION",
+    "URL_TOO_MANY_ATTRIBUTES": "PYLDAPCAGE_URL_TOO_MANY_ATTRIBUTES",
+    "URL_ATTRIBUTE_DENIED": "PYLDAPCAGE_URL_ATTRIBUTE_DENIED",
+    "URL_ATTRIBUTE_NOT_ALLOWED": "PYLDAPCAGE_URL_ATTRIBUTE_NOT_ALLOWED",
+    "URL_SENSITIVE_ATTRIBUTE": "PYLDAPCAGE_URL_SENSITIVE_ATTRIBUTE",
+    "FINDINGS_CAP": "PYLDAPCAGE_FINDINGS_CAP",
+})
+
+BLOCKING_SEVERITIES = frozenset(("critical", "high"))
+SEVERITIES = frozenset(("critical", "high", "medium", "low", "info"))
+
+
+class LdapCageError(Exception):
+    """Exception raised by strict parsers, policy builders, and validators.
+
+    The string form intentionally contains only a stable code and a static
+    reason. Structured, immutable detail is available separately.
+    """
+
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        detail: Optional[Mapping[str, Any]] = None,
+        offset: Optional[int] = None,
+    ) -> None:
+        if not isinstance(code, str) or not code.startswith("PYLDAPCAGE_"):
+            raise TypeError("LdapCageError code must use the PYLDAPCAGE_ prefix")
+        if not isinstance(message, str) or not message:
+            raise TypeError("LdapCageError message must be a non-empty string")
+        if offset is not None and (type(offset) is not int or offset < 0):
+            raise TypeError("LdapCageError offset must be a non-negative integer or None")
+        self.code = code
+        self.reason = message
+        self.detail = freeze_value(detail) if detail is not None else None
+        self.offset = offset
+        super().__init__(code, message)
+
+    def __str__(self) -> str:
+        return self.code + ": " + self.reason
+
+    def to_dict(self) -> Mapping[str, Any]:
+        output = {
+            "name": type(self).__name__,
+            "code": self.code,
+            "reason": self.reason,
+            "offset": self.offset,
+            "detail": self.detail,
+        }
+        return MappingProxyType(output)
+
+
+__all__ = [
+    "LdapCageError",
+    "ERROR_CODES",
+    "FINDING_CODES",
+    "BLOCKING_SEVERITIES",
+    "SEVERITIES",
+] + list(_ERROR_NAMES)
