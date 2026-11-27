@@ -227,12 +227,15 @@ class RepoHygiene(unittest.TestCase):
         self.assertIn("ubuntu-24.04", text)
 
     def test_no_bytecode_or_build_outputs_tracked_in_worktree(self):
+        if not (ROOT / ".git").exists():
+            self.skipTest("tracked-file hygiene requires git metadata")
+        tracked = subprocess.check_output(["git", "ls-files"], cwd=ROOT, text=True).splitlines()
         forbidden = []
-        for path in ROOT.rglob("*"):
-            if ".git" in path.parts:
-                continue
-            if path.name == "__pycache__" or path.name in ("build", "dist") or path.suffix in (".pyc", ".pyo") or path.name.endswith(".egg-info"):
-                forbidden.append(str(path))
+        for relative in tracked:
+            parts = relative.split("/")
+            name = parts[-1]
+            if name == "__pycache__" or name in ("build", "dist") or name.endswith((".pyc", ".pyo")) or name.endswith(".egg-info"):
+                forbidden.append(relative)
         self.assertEqual(forbidden, [])
 
     def test_public_package_import_surface(self):
