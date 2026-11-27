@@ -1,18 +1,40 @@
-# Security Policy
+# Security policy
 
 ## Supported versions
 
-Security fixes are applied to the latest release line.
+Security fixes are applied to the latest public `main` branch and the latest published minor release. Older release lines are not maintained unless a release note explicitly says otherwise.
 
 | Version | Supported |
 | --- | --- |
-| 1.0.x | Yes |
+| 1.x current minor | yes |
+| Older minors | no |
 
 ## Reporting a vulnerability
 
-Do not open a public issue for a vulnerability that can bypass parsing, escaping, subtree containment, URL validation, or policy enforcement.
+Report suspected vulnerabilities privately through the private security advisory for this repository:
 
-Use the private GitHub Security Advisories flow for `draarivpatel-ui/pyldapcage` when the repository is public. Include a minimal input, the affected API, the expected result, the actual result, and whether the issue crosses a security boundary. Do not include secrets, private infrastructure addresses, or real incident data.
+https://github.com/draarivpatel-ui/pyldapcage/security/advisories/new
+
+Do not open a public issue for an unpatched vulnerability. Include the affected version, the Python version and operating system, a minimal input or reproduction, the expected behavior, the observed behavior, and a short assessment of security impact and preconditions.
+
+Do not include real credentials, tokens, cookies, private keys, session data, production data, personal data, private infrastructure addresses, or real incident data in a report. Use synthetic examples and redact secrets, account names, hostnames, and exact secret values.
+
+## Acknowledgment and coordinated disclosure timeline
+
+- We aim to acknowledge a vulnerability report within 3 business days.
+- We aim to complete initial triage and severity assessment within 14 days.
+- We aim to release a fix or documented mitigation within 90 days of confirming a vulnerability, sooner for high severity issues when practical.
+- We coordinate public disclosure with the reporter. A public advisory is normally published after a fixed release is available or on a mutually agreed date.
+- Credit is given in release notes and the advisory unless the reporter prefers otherwise.
+- If a report is not accepted as a vulnerability, we will explain the reasoning before closing the advisory.
+
+## Vulnerability handling process
+
+1. Receive the private report through the GitHub security advisory.
+2. Reproduce the issue, determine affected versions, and assess severity.
+3. Develop a fix with regression tests.
+4. Publish the fixed state and prepare the advisory.
+5. Publish coordinated disclosure notes with affected and fixed versions.
 
 ## Scope
 
@@ -33,7 +55,3 @@ Out of scope:
 - cloud metadata endpoints that are not fixed well-known addresses
 - denial of service from inputs within documented parser length limits
 - vulnerabilities in applications that disable the secure defaults
-
-## Response expectations
-
-Reports are triaged as soon as practical. A coordinated disclosure timeline is preferred when a fix requires API or downstream behavior changes.
