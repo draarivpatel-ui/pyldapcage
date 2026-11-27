@@ -21,9 +21,19 @@ def freeze_value(value: Any, depth: int = 0) -> Any:
             return "<bytearray:" + str(len(value)) + ">"
         return bytes(value)
     if isinstance(value, memoryview):
-        if len(value) > 4096:
-            return "<memoryview:" + str(len(value)) + ">"
-        return value.tobytes()
+        try:
+            byte_length = value.nbytes
+            supported = value.ndim == 1 and value.c_contiguous and value.format in ("B", "b", "c")
+        except (TypeError, ValueError):
+            return "<memoryview:unreadable>"
+        if byte_length > 4096:
+            return "<memoryview:" + str(byte_length) + ">"
+        if not supported:
+            return "<memoryview:unsupported>"
+        try:
+            return value.tobytes()
+        except (TypeError, ValueError):
+            return "<memoryview:unreadable>"
     if isinstance(value, Mapping):
         items = []
         for key in sorted(value.keys(), key=lambda item: str(item)):

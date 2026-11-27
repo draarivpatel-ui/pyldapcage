@@ -9,6 +9,7 @@ from ._util import (
     attribute_base_name,
     bytes_to_hex,
     canonicalize_attribute_type,
+    copy_bytes_like,
     decode_utf8,
     has_control_or_bidi,
     is_hex_digit,
@@ -165,18 +166,7 @@ def _parse_rdn(dn: str, position: List[int]) -> Rdn:
 
 def escape_dn_bytes(data: Any) -> str:
     """Escape bytes as a conservative valid RFC 4514 DN value."""
-    if not isinstance(data, (bytes, bytearray, memoryview)):
-        raise LdapCageError(INPUT_TYPE, "data must be bytes, bytearray, or memoryview", {"actual": type(data).__name__})
-    try:
-        length = len(data)
-    except (TypeError, ValueError):
-        raise LdapCageError(INPUT_TYPE, "data must be a readable bytes-like object") from None
-    if length > PARSER_INPUT_LIMIT:
-        raise LdapCageError(INPUT_TOO_LARGE, "byte input exceeds the escaping input limit", {"limit": PARSER_INPUT_LIMIT, "length": length})
-    try:
-        copied = bytes(data)
-    except (TypeError, ValueError):
-        raise LdapCageError(INPUT_TYPE, "data must be a readable bytes-like object") from None
+    copied = copy_bytes_like(data, "data", PARSER_INPUT_LIMIT)
     output = []
     for index, byte in enumerate(copied):
         leading = index == 0
@@ -415,15 +405,10 @@ def _normalize_rdn_input(entry: Any, index: int) -> List[Tuple[Any, Any]]:
 
 def _normalize_dn_value(raw_value: Any, attribute: str) -> str:
     if isinstance(raw_value, (bytes, bytearray, memoryview)):
-        try:
-            length = len(raw_value)
-        except (TypeError, ValueError):
-            raise LdapCageError(INPUT_TYPE, "DN byte value must be readable") from None
-        if length == 0:
+        copied = copy_bytes_like(raw_value, "DN byte value", PARSER_INPUT_LIMIT)
+        if not copied:
             raise LdapCageError(DN_SYNTAX, "DN values cannot be empty when using build_dn", {"attribute": attribute})
-        if length > PARSER_INPUT_LIMIT:
-            raise LdapCageError(INPUT_TOO_LARGE, "DN byte value exceeds the input limit", {"limit": PARSER_INPUT_LIMIT, "length": length})
-        return escape_dn_bytes(bytes(raw_value))
+        return escape_dn_bytes(copied)
     value = normalize_text_scalar(raw_value, "DN value")
     if value == "":
         raise LdapCageError(DN_SYNTAX, "DN values cannot be empty when using build_dn", {"attribute": attribute})

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from ._freeze import freeze_value
@@ -10,6 +11,7 @@ from ._util import (
     attribute_base_name,
     canonicalize_attribute_name,
     canonicalize_matching_rule,
+    copy_bytes_like,
     decode_utf8,
     has_control_or_bidi,
     is_hex_digit,
@@ -414,18 +416,7 @@ def parse_filter(filter_text: Any) -> ParsedFilter:
 
 def escape_filter_bytes(data: Any) -> str:
     """Escape bytes as an RFC 4515 assertion value using uppercase hex."""
-    if not isinstance(data, (bytes, bytearray, memoryview)):
-        raise LdapCageError(INPUT_TYPE, "data must be bytes, bytearray, or memoryview", {"actual": type(data).__name__})
-    try:
-        length = len(data)
-    except (TypeError, ValueError):
-        raise LdapCageError(INPUT_TYPE, "data must be a readable bytes-like object") from None
-    if length > PARSER_INPUT_LIMIT:
-        raise LdapCageError(INPUT_TOO_LARGE, "byte input exceeds the escaping input limit", {"limit": PARSER_INPUT_LIMIT, "length": length})
-    try:
-        copied = bytes(data)
-    except (TypeError, ValueError):
-        raise LdapCageError(INPUT_TYPE, "data must be a readable bytes-like object") from None
+    copied = copy_bytes_like(data, "data", PARSER_INPUT_LIMIT)
     output = []
     for byte in copied:
         mandatory = byte in (0x00, 0x28, 0x29, 0x2A, 0x5C)
@@ -627,6 +618,17 @@ def _audit_extensible(node: FilterNode, policy: Any, findings: List[Any], state:
         _push_finding(findings, make_finding(FINDING_CODES["FILTER_EXTENSIBLE_MATCH_DENIED"], "high", "extensible match is disabled by policy", node.start, node.attribute), policy.max_findings, state)
     if node.dn_attributes and not policy.allow_dn_attributes:
         _push_finding(findings, make_finding(FINDING_CODES["FILTER_DN_MATCHING_DENIED"], "high", ":dn: extensible matching is disabled by policy", node.start, node.attribute), policy.max_findings, state)
+    if node.attribute is None:
+        denied = _policy_set(policy, "denied_attributes")
+        if denied:
+            _push_finding(findings, make_finding(FINDING_CODES["FILTER_ATTRIBUTE_DENIED"], "critical", "attribute-less extensible match can probe attributes denied by policy", node.start), policy.max_findings, state)
+        allowed_value = policy.allowed_attributes
+        if allowed_value is not None:
+            _push_finding(findings, make_finding(FINDING_CODES["FILTER_ATTRIBUTE_NOT_ALLOWED"], "high", "attribute-less extensible match is outside every attribute allowlist", node.start), policy.max_findings, state)
+        sensitive = _policy_set(policy, "sensitive_attributes")
+        if sensitive:
+            severity = "high" if policy.block_sensitive_attributes else "medium"
+            _push_finding(findings, make_finding(FINDING_CODES["FILTER_SENSITIVE_ATTRIBUTE"], severity, "attribute-less extensible match can probe sensitive attributes", node.start), policy.max_findings, state)
     if node.matching_rule_key:
         denied_rules = frozenset(policy.denied_matching_rules)
         allowed_rules = None if policy.allowed_matching_rules is None else frozenset(policy.allowed_matching_rules)
@@ -641,12 +643,87 @@ def _is_objectclass_presence(node: FilterNode) -> bool:
     return node.type == "presence" and attribute_base_name(node.attribute) == "objectclass"
 
 
-def _audit_logical_shapes(node: FilterNode, policy: Any, findings: List[Any], state: Dict[str, Any]) -> None:
+def _shape_update(digest: Any, value: Any) -> None:
+    if value is None:
+        digest.update(b"N;")
+        return
+    if type(value) is bool:
+        digest.update(b"T;" if value else b"F;")
+        return
+    if type(value) is int:
+        digest.update(b"I" + str(value).encode("ascii") + b";")
+        return
+    if isinstance(value, str):
+        data = value.encode("utf-8", "surrogatepass")
+        digest.update(b"S" + str(len(data)).encode("ascii") + b":" + data)
+        return
+    data = bytes(value)
+    digest.update(b"B" + str(len(data)).encode("ascii") + b":" + data)
+
+
+def _leaf_shape_digest(node: FilterNode) -> bytes:
+    digest = hashlib.sha256()
+    if node.type == "substring":
+        for value in (node.type, node.attribute_key, node.operator, len(node.value_pieces)):
+            _shape_update(digest, value)
+        for piece in node.value_pieces:
+            _shape_update(digest, piece)
+    else:
+        for value in (node.type, node.attribute_key, node.operator, node.value_bytes, node.dn_attributes, node.matching_rule_key):
+            _shape_update(digest, value)
+    return digest.digest()
+
+
+def _logical_shape_digest(node: FilterNode, child_shapes: Sequence[bytes]) -> bytes:
+    digest = hashlib.sha256()
+    for value in (node.type, len(child_shapes)):
+        _shape_update(digest, value)
+    for child_shape in child_shapes:
+        _shape_update(digest, child_shape)
+    return digest.digest()
+
+
+def _compute_security_shapes(root: FilterNode) -> Dict[int, bytes]:
+    """Compute structural complement fingerprints once, bottom-up and iteratively."""
+    shapes: Dict[int, bytes] = {}
+    work = [(root, False)]
+    while work:
+        node, expanded = work.pop()
+        if node.type not in ("and", "or", "not"):
+            shapes[id(node)] = _leaf_shape_digest(node)
+            continue
+        if not expanded:
+            work.append((node, True))
+            work.extend((child, False) for child in reversed(node.children))
+            continue
+        child_shapes = tuple(shapes[id(child)] for child in node.children)
+        shapes[id(node)] = _logical_shape_digest(node, child_shapes)
+    return shapes
+
+
+def _audit_or_complements(node: FilterNode, security_shapes: Dict[int, bytes], policy: Any, findings: List[Any], state: Dict[str, Any]) -> None:
+    direct_shapes = []
+    negated_shapes = []
+    negated_count = 0
+    for child in node.children:
+        direct_shapes.append(security_shapes[id(child)])
+        if child.type == "not" and len(child.children) == 1:
+            negated_count += 1
+            negated_shapes.append(security_shapes[id(child.children[0])])
+    complement = any(shape in direct_shapes for shape in negated_shapes)
+    if complement:
+        _push_finding(findings, make_finding(FINDING_CODES["FILTER_TAUTOLOGY"], "critical", "OR expression contains a positive and negated complement pair", node.start), policy.max_findings, state)
+    elif negated_count:
+        _push_finding(findings, make_finding(FINDING_CODES["FILTER_OR_BROADENS_SCOPE"], "medium", "OR expression with a negated branch can hide broad complement logic", node.start), policy.max_findings, state)
+
+
+def _audit_logical_shapes(node: FilterNode, security_shapes: Dict[int, bytes], policy: Any, findings: List[Any], state: Dict[str, Any]) -> None:
     if not policy.block_tautologies:
         return
     if node.type == "or":
         if any(_is_objectclass_presence(child) for child in node.children):
             _push_finding(findings, make_finding(FINDING_CODES["FILTER_TAUTOLOGY"], "critical", "OR branch contains an objectClass presence tautology", node.start), policy.max_findings, state)
+        _audit_or_complements(node, security_shapes, policy, findings, state)
         presence_count = sum(1 for child in node.children if child.type == "presence")
         if presence_count:
             severity = "high" if presence_count == len(node.children) else "medium"
@@ -696,11 +773,12 @@ def audit_filter(filter_text: Any, policy: Any = None) -> FilterAuditResult:
     if metrics.wildcards > resolved.max_wildcards:
         _push_finding(findings, make_finding(FINDING_CODES["FILTER_TOO_MANY_WILDCARDS"], "high", "filter wildcard count exceeds policy budget", detail={"wildcards": metrics.wildcards, "maximum": resolved.max_wildcards}), resolved.max_findings, state)
 
+    security_shapes = _compute_security_shapes(parsed.root) if resolved.block_tautologies else {}
     work = [parsed.root]
     while work:
         node = work.pop()
         if node.type in ("and", "or", "not"):
-            _audit_logical_shapes(node, resolved, findings, state)
+            _audit_logical_shapes(node, security_shapes, resolved, findings, state)
             work.extend(node.children)
             continue
         _audit_attributes(node, resolved, findings, state)

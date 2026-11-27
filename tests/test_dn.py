@@ -231,7 +231,7 @@ BUILD_VALID_CASES = [
     ([{"uid": 123}], "ou=x", "uid=123,ou=x"),
     ([{"uid": True}], "ou=x", "uid=true,ou=x"),
     ([], "ou=x", "ou=x"),
-    ([{"2.5.4.3": "alice"}], "ou=x", "cn=alice,ou=x".replace("cn", "2.5.4.3")),
+    ([{"2.5.4.3": "alice"}], "ou=x", "cn=alice,ou=x"),
 ]
 
 
@@ -323,6 +323,19 @@ class DnAuditAndImmutability(unittest.TestCase):
         for obj in (parse_dn("cn=a"), parse_dn("cn=a").rdns[0], audit_dn("cn=a")):
             with self.assertRaises(AttributeError):
                 object.__setattr__(obj, "injected", True)
+
+    def test_numeric_oid_aliases_are_dn_policy_equivalent(self):
+        report = audit_dn("2.5.4.35=x,dc=x")
+        self.assertFalse(report.safe)
+        self.assertIn("PYLDAPCAGE_DN_ATTRIBUTE_DENIED", codes(report))
+        self.assertTrue(is_dn_within_base("2.5.4.3=a,dc=x", "cn=a,dc=x"))
+        self.assertTrue(is_dn_within_base("cn=a,dc=x", "02.005.004.003=a,dc=x"))
+
+    def test_numeric_oid_alias_cannot_duplicate_multivalued_rdn_attribute(self):
+        with self.assertRaises(LdapCageError):
+            parse_dn("cn=a+2.5.4.3=b,dc=x")
+        with self.assertRaises(LdapCageError):
+            parse_dn("commonName=a+cn=b,dc=x")
 
     def test_memoryview_escape_copy(self):
         backing = bytearray(b"abc")

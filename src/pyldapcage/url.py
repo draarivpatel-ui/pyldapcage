@@ -39,12 +39,46 @@ _HEX_PART_RE = re.compile(r"^0x[0-9a-fA-F]+$")
 _DECIMAL_RE = re.compile(r"^[0-9]+$")
 
 _METADATA_IPV4 = frozenset((
-    0xA9FEA9FE,
-    0xA9FEAA17,
-    0x64640294,
+    0xA9FEA9FE,  # 169.254.169.254
+    0xA9FEAA02,  # 169.254.170.2
+    0xA9FEAA17,  # 169.254.170.23
+    0x64640294,  # 100.100.2.148
+    0x646464C8,  # 100.100.100.200
+    0xC00000C0,  # 192.0.0.192
 ))
-_METADATA_IPV6 = frozenset((ipaddress.IPv6Address("fd00:ec2::23"),))
+_METADATA_IPV6 = frozenset((
+    ipaddress.IPv6Address("fd00:ec2::23"),
+    ipaddress.IPv6Address("fd00:ec2::254"),
+))
 _NAT64_WELL_KNOWN_PREFIX = ipaddress.IPv6Address("64:ff9b::").packed[:12]
+_NAT64_TRANSITION_PREFIX = ipaddress.IPv6Address("64:ff9b::").packed[:4]
+_IPV4_TRANSLATED_PREFIX = b"\x00" * 8 + b"\xff\xff\x00\x00"
+_ISATAP_INTERFACE_PREFIXES = frozenset((b"\x00\x00\x5e\xfe", b"\x02\x00\x5e\xfe"))
+_IPV4_SPECIAL_NON_GLOBAL = tuple(ipaddress.IPv4Network(network) for network in (
+    "0.0.0.0/8",
+    "100.64.0.0/10",
+    "192.0.0.0/24",
+    "192.0.2.0/24",
+    "192.31.196.0/24",
+    "192.52.193.0/24",
+    "192.88.99.0/24",
+    "192.175.48.0/24",
+    "198.18.0.0/15",
+    "198.51.100.0/24",
+    "203.0.113.0/24",
+    "224.0.0.0/4",
+    "240.0.0.0/4",
+))
+_IPV6_SPECIAL_NON_GLOBAL = tuple(ipaddress.IPv6Network(network) for network in (
+    "100::/64",
+    "100:0:0:1::/64",
+    "2001::/23",
+    "2001:db8::/32",
+    "2002::/16",
+    "2620:4f:8000::/48",
+    "3fff::/20",
+    "5f00::/16",
+))
 
 
 def _syntax(message: str, offset: int = 0, detail: Optional[Mapping[str, Any]] = None) -> LdapCageError:
@@ -97,7 +131,7 @@ def _parse_port(text: str, offset: int) -> int:
     return port
 
 
-def _parse_authority(authority: str, offset_base: int) -> Tuple[str, Optional[int], bool, bool]:
+def _parse_authority(authority: str, offset_base: int, allow_percent_host: bool = False) -> Tuple[str, Optional[int], bool, bool]:
     _validate_percent_escapes(authority, offset_base)
     credentials = "@" in authority
     hostport = authority.rsplit("@", 1)[1] if credentials else authority
@@ -129,6 +163,8 @@ def _parse_authority(authority: str, offset_base: int) -> Tuple[str, Optional[in
             port = _parse_port(hostport[split + 1:], offset_base + split + 1)
         else:
             host_raw = hostport
+    if host_raw and "%" in host_raw and not allow_percent_host:
+        raise _syntax("ldap and ldaps URL hosts must be literal unencoded host data", offset_base)
     host = _percent_decode_text(host_raw, offset_base) if host_raw else ""
     return host, port, credentials, bracketed
 
@@ -206,7 +242,6 @@ def _classify_ipv4(value: int) -> Tuple[str, str]:
         return "cloud_metadata", "cloud instance metadata or pod identity endpoint"
     first = (value >> 24) & 0xFF
     second = (value >> 16) & 0xFF
-    third = (value >> 8) & 0xFF
     if first == 127:
         return "loopback", "IPv4 loopback address"
     if first == 10 or (first == 172 and 16 <= second <= 31) or (first == 192 and second == 168):
@@ -215,14 +250,9 @@ def _classify_ipv4(value: int) -> Tuple[str, str]:
         return "link_local", "IPv4 link-local address"
     if first == 100 and 64 <= second <= 127:
         return "non_global", "shared carrier grade NAT address"
-    if first == 0:
-        return "non_global", "unspecified or local network address"
-    if (first == 192 and second == 0 and third == 2) or (first == 198 and second in (18, 19)) or (first == 198 and second == 51 and third == 100) or (first == 203 and second == 0 and third == 113):
-        return "non_global", "documentation, benchmarking, or protocol reserved address"
-    if first == 255 and second == 255 and third == 255 and (value & 0xFF) == 255:
-        return "non_global", "limited broadcast address"
-    if first >= 224:
-        return "non_global", "multicast or reserved address"
+    address = ipaddress.IPv4Address(value)
+    if any(address in network for network in _IPV4_SPECIAL_NON_GLOBAL):
+        return "non_global", "special-use, documentation, benchmarking, multicast, or reserved address"
     return "public", "public IPv4 address"
 
 
@@ -241,11 +271,17 @@ def _classify_ipv6(address: ipaddress.IPv6Address) -> Tuple[str, str, bool]:
     if packed[:12] == b"\x00" * 12 and int(address) not in (0, 1):
         category, label, embedded = _classify_embedded_ipv4(int(address) & 0xFFFFFFFF, "IPv4-compatible IPv6")
         return category, label, embedded
+    if packed[:12] == _IPV4_TRANSLATED_PREFIX:
+        category, label, embedded = _classify_embedded_ipv4(int(address) & 0xFFFFFFFF, "IPv4-translated IPv6")
+        return category, label, embedded
     if packed[:12] == _NAT64_WELL_KNOWN_PREFIX:
         category, label, embedded = _classify_embedded_ipv4(int(address) & 0xFFFFFFFF, "NAT64 IPv4-embedded")
         return category, label, embedded
-    if packed[:6] == b"\x00\x64\xff\x9b\x00\x01":
-        return "non_global", "NAT64 local-use transition address", False
+    if packed[8:12] in _ISATAP_INTERFACE_PREFIXES:
+        category, label, embedded = _classify_embedded_ipv4(int.from_bytes(packed[12:16], "big"), "ISATAP IPv4-embedded")
+        return category, label, embedded
+    if packed[:4] == _NAT64_TRANSITION_PREFIX:
+        return "non_global", "NAT64 transition address", False
     if address.is_loopback:
         return "loopback", "IPv6 loopback address", False
     if address.is_unspecified:
@@ -260,8 +296,8 @@ def _classify_ipv6(address: ipaddress.IPv6Address) -> Tuple[str, str, bool]:
         return "non_global", "6to4 transition address", False
     if address.teredo is not None:
         return "non_global", "Teredo transition address", False
-    if packed[:2] == b"\x20\x01" and packed[2:4] == b"\x0d\xb8":
-        return "non_global", "IPv6 documentation address", False
+    if any(address in network for network in _IPV6_SPECIAL_NON_GLOBAL):
+        return "non_global", "IPv6 special-use, documentation, transition, or reserved address", False
     if not address.is_global:
         return "non_global", "IPv6 reserved or non-global address", False
     return "public", "public IPv6 address", False
@@ -369,7 +405,7 @@ def parse_ldap_url(url: Any) -> ParsedLdapUrl:
         if index >= 0 and index < authority_end:
             authority_end = index
     authority_text = url[authority_start:authority_end]
-    host, port, credentials, bracketed = _parse_authority(authority_text, authority_start)
+    host, port, credentials, bracketed = _parse_authority(authority_text, authority_start, allow_percent_host=scheme == "ldapi")
     rest = url[authority_end:]
     if rest.startswith("?"):
         raise _syntax("LDAP URL query components require a slash before the question mark", authority_end)
@@ -493,6 +529,13 @@ def _push_host_finding(classification: HostInfo, policy: Any, findings: List[Any
         _push_finding(findings, make_finding(FINDING_CODES["URL_INTERNATIONALIZED_HOST"], "medium", "internationalized host names require explicit IDN review before use"), policy.max_findings, state)
 
 
+def _audit_extensions(parsed: ParsedLdapUrl, policy: Any, findings: List[Any], state: Dict[str, Any]) -> None:
+    for extension in parsed.extensions:
+        if has_control_or_bidi(extension.type) or (extension.value is not None and has_control_or_bidi(extension.value)):
+            detail = {"extension_type": extension.type}
+            _push_finding(findings, make_finding(FINDING_CODES["URL_CONTROL_CHARACTER"], "high", "LDAP URL extension contains a control, bidirectional formatting, or line separator character", component="extensions", detail=detail), policy.max_findings, state)
+
+
 def _audit_requested_attributes(parsed: ParsedLdapUrl, policy: Any, findings: List[Any], state: Dict[str, Any]) -> None:
     denied = frozenset(policy.denied_attributes)
     allowed = None if policy.allowed_attributes is None else frozenset(policy.allowed_attributes)
@@ -577,6 +620,7 @@ def audit_ldap_url(url: Any, policy: Any = None) -> UrlAuditResult:
         _push_finding(findings, make_finding(FINDING_CODES["URL_TOO_MANY_ATTRIBUTES"], "high", "LDAP URL requested attribute count exceeds policy budget", detail={"count": len(parsed.attributes), "maximum": resolved.max_url_attributes}), resolved.max_findings, state)
     if parsed.host:
         _push_host_finding(parsed.host_info, resolved, findings, state)
+    _audit_extensions(parsed, resolved, findings, state)
     _audit_requested_attributes(parsed, resolved, findings, state)
 
     dn_report = audit_dn(parsed.dn, resolved)

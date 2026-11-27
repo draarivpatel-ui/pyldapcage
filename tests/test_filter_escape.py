@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import array
 import unittest
 
-from pyldapcage import INPUT_TYPE, FILTER_TEMPLATE, LdapCageError, build_filter, escape_filter_bytes, escape_filter_value, parse_filter
+from pyldapcage import INPUT_TOO_LARGE, INPUT_TYPE, FILTER_TEMPLATE, LdapCageError, build_filter, escape_filter_bytes, escape_filter_value, parse_filter
 from helpers import add_cases
 
 
@@ -127,6 +128,30 @@ class EscapeMemoryviewSafety(unittest.TestCase):
         data = memoryview(b"x" * (1024 * 1024 + 1))
         with self.assertRaises(LdapCageError):
             escape_filter_bytes(data)
+
+    def test_non_byte_memoryview_format_is_rejected(self):
+        data = memoryview(array.array("I", b"abcd"))
+        with self.assertRaises(LdapCageError) as caught:
+            escape_filter_bytes(data)
+        self.assertEqual(caught.exception.code, INPUT_TYPE)
+
+    def test_noncontiguous_memoryview_is_rejected(self):
+        data = memoryview(bytearray(b"abcdef"))[::2]
+        with self.assertRaises(LdapCageError) as caught:
+            escape_filter_bytes(data)
+        self.assertEqual(caught.exception.code, INPUT_TYPE)
+
+    def test_multidimensional_memoryview_is_rejected(self):
+        data = memoryview(bytearray(b"abcd")).cast("B", shape=[2, 2])
+        with self.assertRaises(LdapCageError) as caught:
+            escape_filter_bytes(data)
+        self.assertEqual(caught.exception.code, INPUT_TYPE)
+
+    def test_memoryview_limit_uses_nbytes_not_element_count(self):
+        data = memoryview(array.array("I", b"x" * (1024 * 1024 + 4)))
+        with self.assertRaises(LdapCageError) as caught:
+            escape_filter_bytes(data)
+        self.assertEqual(caught.exception.code, INPUT_TOO_LARGE)
 
 
 VALID_BUILD_CASES = [

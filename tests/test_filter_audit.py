@@ -175,6 +175,64 @@ class FilterAuditPolicyBehavior(unittest.TestCase):
         report = audit_filter("(cn:dn:=x)", policy)
         self.assertNotIn("PYLDAPCAGE_FILTER_DN_MATCHING_DENIED", codes(report))
 
+    def test_numeric_oid_aliases_cannot_bypass_sensitive_policy(self):
+        for attribute in ("2.5.4.35", "02.005.004.035"):
+            report = audit_filter("(" + attribute + "=x)")
+            self.assertFalse(report.safe)
+            self.assertIn("PYLDAPCAGE_FILTER_ATTRIBUTE_DENIED", codes(report))
+            self.assertIn("PYLDAPCAGE_FILTER_SENSITIVE_ATTRIBUTE", codes(report))
+
+    def test_numeric_oid_identity_and_objectclass_aliases_are_blocked(self):
+        objectclass_report = audit_filter("(2.5.4.0=*)")
+        uid_report = audit_filter("(0.9.2342.19200300.100.1.1=*)")
+        self.assertFalse(objectclass_report.safe)
+        self.assertIn("PYLDAPCAGE_FILTER_TAUTOLOGY", codes(objectclass_report))
+        self.assertFalse(uid_report.safe)
+        self.assertIn("PYLDAPCAGE_FILTER_WILDCARD_ONLY", codes(uid_report))
+
+    def test_numeric_oid_allowlist_equivalence_works_in_both_directions(self):
+        self.assertNotIn("PYLDAPCAGE_FILTER_ATTRIBUTE_NOT_ALLOWED", codes(audit_filter("(2.5.4.3=x)", {"allowed_attributes": ["cn"]})))
+        self.assertNotIn("PYLDAPCAGE_FILTER_ATTRIBUTE_NOT_ALLOWED", codes(audit_filter("(cn=x)", {"allowed_attributes": ["2.5.4.3"]})))
+
+    def test_hex_escaped_short_substring_is_blind_exfiltration(self):
+        report = audit_filter("(userPassword=\\61*)")
+        self.assertFalse(report.safe)
+        self.assertIn("PYLDAPCAGE_FILTER_BLIND_EXFILTRATION", codes(report))
+
+    def test_positive_negative_complement_or_is_blocked(self):
+        for source in (
+            "(|(uid=a)(!(uid=a)))",
+            "(|(uid=a)(!(uid=\\61)))",
+            "(|(&(uid=a)(cn=b))(!(&(uid=a)(cn=b))))",
+        ):
+            report = audit_filter(source)
+            self.assertFalse(report.safe)
+            self.assertIn("PYLDAPCAGE_FILTER_TAUTOLOGY", codes(report))
+
+    def test_deep_complement_detection_is_iterative(self):
+        inner = "(uid=a)"
+        for _ in range(1000):
+            inner = "(&" + inner + ")"
+        report = audit_filter("(|" + inner + "(!" + inner + "))", {"max_depth": 2000, "max_length": 20000})
+        self.assertFalse(report.safe)
+        self.assertIn("PYLDAPCAGE_FILTER_TAUTOLOGY", codes(report))
+
+    def test_or_with_negated_branch_is_reported(self):
+        report = audit_filter("(|(uid=a)(!(cn=b)))")
+        self.assertIn("PYLDAPCAGE_FILTER_OR_BROADENS_SCOPE", codes(report))
+
+    def test_attribute_less_extensible_match_cannot_bypass_attribute_policy(self):
+        policy = {"allow_extensible_match": True, "allow_dn_attributes": True}
+        report = audit_filter("(:dn:2.5.13.5:=admin)", policy)
+        self.assertFalse(report.safe)
+        self.assertIn("PYLDAPCAGE_FILTER_ATTRIBUTE_DENIED", codes(report))
+        self.assertIn("PYLDAPCAGE_FILTER_SENSITIVE_ATTRIBUTE", codes(report))
+        allowlist_policy = dict(policy)
+        allowlist_policy["allowed_attributes"] = ["uid"]
+        allowlist_report = audit_filter("(:dn:2.5.13.5:=admin)", allowlist_policy)
+        self.assertFalse(allowlist_report.safe)
+        self.assertIn("PYLDAPCAGE_FILTER_ATTRIBUTE_NOT_ALLOWED", codes(allowlist_report))
+
     def test_validate_filter_returns_true_and_raises(self):
         self.assertTrue(validate_filter("(uid=alice)"))
         with self.assertRaises(LdapCageError) as caught:

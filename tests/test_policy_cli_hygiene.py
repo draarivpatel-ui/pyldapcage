@@ -167,6 +167,25 @@ class CliBehavior(unittest.TestCase):
         self.assertNotIn("\x1b", result.stdout)
         self.assertNotIn("\x1b", result.stderr)
 
+    def test_cli_stdin_is_bounded(self):
+        result = run_cli("audit-url", "-", "--json", stdin="ldaps://example.com/dc=x" + "a" * 70000)
+        self.assertEqual(result.returncode, 2)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["error"]["code"], "PYLDAPCAGE_INPUT_TOO_LARGE")
+
+    def test_cli_stdin_does_not_strip_hostile_whitespace(self):
+        result = run_cli("audit-filter", "-", "--json", stdin="(uid=alice)  \n")
+        self.assertEqual(result.returncode, 1)
+        payload = json.loads(result.stdout)
+        self.assertFalse(payload["safe"])
+        self.assertEqual(payload["findings"][0]["code"], "PYLDAPCAGE_FILTER_SYNTAX")
+
+    def test_cli_json_neutralizes_format_and_line_separator_characters(self):
+        for hostile, escaped in (("\u200b", "\\u200B"), ("\u2028", "\\u2028"), ("\u2029", "\\u2029")):
+            result = run_cli("audit-url", "ldaps://example.com/dc=x" + hostile, "--json")
+            self.assertNotIn(hostile, result.stdout)
+            self.assertIn(escaped, result.stdout)
+
 
 class RepoHygiene(unittest.TestCase):
     def tracked_files(self):

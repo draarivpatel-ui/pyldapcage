@@ -9,23 +9,39 @@ from types import MappingProxyType
 from typing import Any, Mapping, Optional, Sequence
 
 from ._util import neutralize_terminal
-from .dn import audit_dn, build_dn, escape_dn_value, is_dn_within_base
-from .errors import LdapCageError
-from .filter import audit_filter, escape_filter_value
+from .dn import PARSER_INPUT_LIMIT as DN_INPUT_LIMIT, audit_dn, build_dn, escape_dn_value, is_dn_within_base
+from .errors import INPUT_TOO_LARGE, INVALID_UTF8, LdapCageError
+from .filter import PARSER_INPUT_LIMIT as FILTER_INPUT_LIMIT, audit_filter, escape_filter_value
 from .policy import get_policy
 from .types import ImmutableRecord
-from .url import audit_ldap_url
+from .url import URL_PARSER_LIMIT, audit_ldap_url
 
 
-def _read_input(value: str) -> str:
+def _read_input(value: str, limit: int) -> str:
     if value != "-":
         return value
-    data = sys.stdin.read()
+    binary_stdin = getattr(sys.stdin, "buffer", None)
+    if binary_stdin is not None:
+        raw = binary_stdin.read(limit + 2)
+        if binary_stdin.read(1):
+            raise LdapCageError(INPUT_TOO_LARGE, "standard input exceeds the command input limit", {"limit": limit})
+        try:
+            data = raw.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            raise LdapCageError(INVALID_UTF8, "standard input is not valid UTF-8") from None
+    else:
+        data = sys.stdin.read(limit + 2)
+        if sys.stdin.read(1):
+            raise LdapCageError(INPUT_TOO_LARGE, "standard input exceeds the command input limit", {"limit": limit})
     if data.endswith("\r\n"):
-        return data[:-2]
-    if data.endswith("\n"):
-        return data[:-1]
-    return data
+        content = data[:-2]
+    elif data.endswith("\n"):
+        content = data[:-1]
+    else:
+        content = data
+    if len(content) > limit:
+        raise LdapCageError(INPUT_TOO_LARGE, "standard input exceeds the command input limit", {"limit": limit})
+    return content
 
 
 def _jsonable(value: Any) -> Any:
@@ -108,42 +124,42 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     try:
         get_policy(args.policy)
         if args.command == "audit-filter":
-            report = audit_filter(_read_input(args.filter), args.policy)
+            report = audit_filter(_read_input(args.filter, FILTER_INPUT_LIMIT), args.policy)
             if args.json:
                 _print_json(report)
             else:
                 _print_report(report, "filter")
             return 0 if report.safe else 1
         if args.command == "audit-dn":
-            report = audit_dn(_read_input(args.dn), args.policy)
+            report = audit_dn(_read_input(args.dn, DN_INPUT_LIMIT), args.policy)
             if args.json:
                 _print_json(report)
             else:
                 _print_report(report, "dn")
             return 0 if report.safe else 1
         if args.command == "audit-url":
-            report = audit_ldap_url(_read_input(args.url), args.policy)
+            report = audit_ldap_url(_read_input(args.url, URL_PARSER_LIMIT), args.policy)
             if args.json:
                 _print_json(report)
             else:
                 _print_report(report, "url")
             return 0 if report.safe else 1
         if args.command == "escape-filter":
-            value = escape_filter_value(_read_input(args.value))
+            value = escape_filter_value(_read_input(args.value, FILTER_INPUT_LIMIT))
             if args.json:
                 _print_json({"value": value})
             else:
                 print(neutralize_terminal(value))
             return 0
         if args.command == "escape-dn":
-            value = escape_dn_value(_read_input(args.value))
+            value = escape_dn_value(_read_input(args.value, DN_INPUT_LIMIT))
             if args.json:
                 _print_json({"value": value})
             else:
                 print(neutralize_terminal(value))
             return 0
         if args.command == "check-base":
-            within = is_dn_within_base(_read_input(args.dn), args.base_dn)
+            within = is_dn_within_base(_read_input(args.dn, DN_INPUT_LIMIT), args.base_dn)
             if args.json:
                 _print_json({"within_base": within})
             else:

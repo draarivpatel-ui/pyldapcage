@@ -4,14 +4,56 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from typing import Any, Optional, Tuple
 
-from .errors import INPUT_TYPE, INVALID_UTF8, LdapCageError
+from .errors import INPUT_TOO_LARGE, INPUT_TYPE, INVALID_UTF8, LdapCageError
 
 _HEX_DIGITS = frozenset("0123456789abcdefABCDEF")
 _NUMERIC_OID_RE = re.compile(r"^[0-9]+(?:\.[0-9]+)*$")
 _DESCR_RE = re.compile(r"^[A-Za-z][A-Za-z0-9-]*$")
 _OPTION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+
+# Canonical security aliases for widely deployed LDAP attribute types.
+# Numeric OIDs and long descriptor aliases must not become policy bypasses.
+_LDAP_ATTRIBUTE_TYPE_ALIASES = {
+    "2.5.4.0": "objectclass",
+    "2.5.4.3": "cn",
+    "2.5.4.4": "sn",
+    "2.5.4.6": "c",
+    "2.5.4.7": "l",
+    "2.5.4.8": "st",
+    "2.5.4.9": "street",
+    "2.5.4.10": "o",
+    "2.5.4.11": "ou",
+    "2.5.4.31": "member",
+    "2.5.4.35": "userpassword",
+    "2.5.4.49": "distinguishedname",
+    "2.5.4.50": "uniquemember",
+    "0.9.2342.19200300.100.1.1": "uid",
+    "0.9.2342.19200300.100.1.3": "mail",
+    "0.9.2342.19200300.100.1.25": "dc",
+    "1.2.840.113556.1.4.35": "employeeid",
+    "1.2.840.113556.1.4.90": "unicodepwd",
+    "1.2.840.113556.1.4.125": "supplementalcredentials",
+    "1.2.840.113556.1.4.221": "samaccountname",
+    "1.2.840.113556.1.4.222": "memberof",
+    "1.2.840.113556.1.4.656": "userprincipalname",
+    "1.2.840.113556.1.8000.2554.50051.45980.28112.18903.35903.6685103.1224907.2.1": "ms-mcs-admpwd",
+    "1.3.6.1.4.1.4203.1.3.4": "authpassword",
+    "1.3.6.1.4.1.24552.500.1.1.1.13": "sshpublickey",
+    "commonname": "cn",
+    "surname": "sn",
+    "countryname": "c",
+    "localityname": "l",
+    "stateorprovincename": "st",
+    "streetaddress": "street",
+    "organizationname": "o",
+    "organizationalunitname": "ou",
+    "userid": "uid",
+    "rfc822mailbox": "mail",
+    "domaincomponent": "dc",
+}
 
 
 def assert_string(value: Any, name: str) -> str:
@@ -90,12 +132,19 @@ def validate_attribute_description(name: Any) -> bool:
     return True
 
 
-def canonicalize_attribute_type(name: Any) -> Optional[str]:
+def _canonicalize_type_name(name: Any) -> Optional[str]:
     if not validate_attribute_type(name):
         return None
     if name[0].isdigit():
         return canonicalize_numeric_oid(name)
     return name.lower()
+
+
+def canonicalize_attribute_type(name: Any) -> Optional[str]:
+    canonical = _canonicalize_type_name(name)
+    if canonical is None:
+        return None
+    return _LDAP_ATTRIBUTE_TYPE_ALIASES.get(canonical, canonical)
 
 
 def canonicalize_attribute_name(name: Any) -> Optional[str]:
@@ -122,20 +171,20 @@ def validate_matching_rule(name: Any) -> bool:
 
 
 def canonicalize_matching_rule(name: Any) -> Optional[str]:
-    return canonicalize_attribute_type(name)
+    return _canonicalize_type_name(name)
 
 
 def control_or_bidi_codepoint(character: str) -> bool:
     code = ord(character)
     if code < 0x20 or 0x7F <= code <= 0x9F:
         return True
-    if code in (0x061C, 0x200E, 0x200F):
+    if code in (0x061C, 0x200E, 0x200F, 0x2028, 0x2029):
         return True
     if 0x202A <= code <= 0x202E:
         return True
     if 0x2066 <= code <= 0x2069:
         return True
-    return False
+    return unicodedata.category(character) in ("Cf", "Cs")
 
 
 def has_control_or_bidi(value: Any) -> bool:
@@ -172,6 +221,38 @@ def normalize_text_scalar(value: Any, name: str) -> str:
     if type(value) is float and math.isfinite(value):
         return repr(value)
     raise LdapCageError(INPUT_TYPE, name + " must be a string, finite number, or boolean", {"actual": type(value).__name__})
+
+
+def copy_bytes_like(data: Any, name: str, limit: int) -> bytes:
+    """Copy a bytes-like object only after byte length, format, and layout checks."""
+    if not isinstance(data, (bytes, bytearray, memoryview)):
+        raise LdapCageError(INPUT_TYPE, name + " must be bytes, bytearray, or memoryview", {"actual": type(data).__name__})
+    if isinstance(data, memoryview):
+        try:
+            byte_length = data.nbytes
+            item_format = data.format
+            dimensions = data.ndim
+            contiguous = data.c_contiguous
+        except (TypeError, ValueError):
+            raise LdapCageError(INPUT_TYPE, name + " must be a readable bytes-like object") from None
+        if byte_length > limit:
+            raise LdapCageError(INPUT_TOO_LARGE, "byte input exceeds the escaping input limit", {"limit": limit, "length": byte_length})
+        if dimensions != 1 or not contiguous or item_format not in ("B", "b", "c"):
+            raise LdapCageError(INPUT_TYPE, name + " must be a contiguous one-dimensional byte memoryview")
+        try:
+            return data.tobytes()
+        except (TypeError, ValueError):
+            raise LdapCageError(INPUT_TYPE, name + " must be a readable bytes-like object") from None
+    try:
+        byte_length = len(data)
+    except (TypeError, ValueError):
+        raise LdapCageError(INPUT_TYPE, name + " must be a readable bytes-like object") from None
+    if byte_length > limit:
+        raise LdapCageError(INPUT_TOO_LARGE, "byte input exceeds the escaping input limit", {"limit": limit, "length": byte_length})
+    try:
+        return bytes(data)
+    except (TypeError, ValueError):
+        raise LdapCageError(INPUT_TYPE, name + " must be a readable bytes-like object") from None
 
 
 def bytes_to_hex(data: bytes) -> str:

@@ -228,12 +228,18 @@ class UrlSpecificBehavior(unittest.TestCase):
         report = audit_ldap_url("ldaps://10.0.0.1/dc=x", {"allow_private_hosts": True})
         self.assertTrue(report.safe)
 
-    def test_encoded_separator_does_not_create_credentials(self):
-        parsed = parse_ldap_url("ldaps://example%40example.com/dc=x")
-        self.assertFalse(parsed.credentials)
-        report = audit_ldap_url("ldaps://example%40example.com/dc=x")
-        self.assertFalse(report.safe)
-        self.assertIn("PYLDAPCAGE_URL_UNTRUSTED_HOST", codes(report))
+    def test_percent_encoded_ldap_host_data_is_rejected_before_decoding(self):
+        for url in (
+            "ldaps://example%40example.com/dc=x",
+            "ldaps://%65xample.com/dc=x",
+            "ldaps://example%2ecom/dc=x",
+            "ldap://example%2fcom/dc=x",
+        ):
+            with self.assertRaises(LdapCageError):
+                parse_ldap_url(url)
+            report = audit_ldap_url(url)
+            self.assertFalse(report.safe)
+            self.assertIn("PYLDAPCAGE_URL_SYNTAX", codes(report))
 
     def test_extension_encoded_comma_remains_in_value(self):
         parsed = parse_ldap_url("ldaps://example.com/dc=x????ext=a%2cb")
@@ -243,6 +249,37 @@ class UrlSpecificBehavior(unittest.TestCase):
         report = audit_ldap_url("ldaps://example.com/dc=x????!ext=1", {"allow_url_extensions": True})
         self.assertFalse(report.safe)
         self.assertIn("PYLDAPCAGE_URL_CRITICAL_EXTENSION", codes(report))
+
+    def test_percent_decoded_extension_control_characters_are_blocked(self):
+        for encoded in ("%1b", "%0a", "%e2%80%ae", "%e2%80%a8"):
+            report = audit_ldap_url("ldaps://example.com/dc=x????ext=a" + encoded + "b", {"allow_url_extensions": True})
+            self.assertFalse(report.safe)
+            self.assertIn("PYLDAPCAGE_URL_CONTROL_CHARACTER", codes(report))
+
+    def test_isatap_and_translated_ipv4_embedding_cannot_hide_loopback(self):
+        for host in ("::5efe:7f00:1", "::200:5efe:7f00:1", "::ffff:0:7f00:1"):
+            report = audit_ldap_url("ldaps://[" + host + "]/dc=x")
+            self.assertFalse(report.safe)
+            self.assertIn("PYLDAPCAGE_URL_UNTRUSTED_HOST", codes(report))
+            self.assertIn("PYLDAPCAGE_URL_NUMERIC_HOST_ENCODING", codes(report))
+
+    def test_additional_cloud_metadata_endpoints_are_blocked(self):
+        for host in ("169.254.170.2", "100.100.100.200", "192.0.0.192"):
+            report = audit_ldap_url("ldaps://" + host + "/dc=x")
+            self.assertFalse(report.safe)
+            self.assertIn("PYLDAPCAGE_URL_CLOUD_METADATA", codes(report))
+        ipv6_report = audit_ldap_url("ldaps://[fd00:ec2::254]/dc=x")
+        self.assertFalse(ipv6_report.safe)
+        self.assertIn("PYLDAPCAGE_URL_CLOUD_METADATA", codes(ipv6_report))
+
+    def test_special_use_ip_ranges_are_blocked_consistently(self):
+        ipv4_report = audit_ldap_url("ldaps://192.88.99.1/dc=x")
+        self.assertFalse(ipv4_report.safe)
+        self.assertIn("PYLDAPCAGE_URL_UNTRUSTED_HOST", codes(ipv4_report))
+        for host in ("3fff::1", "5f00::1", "100:0:0:1::1"):
+            report = audit_ldap_url("ldaps://[" + host + "]/dc=x")
+            self.assertFalse(report.safe)
+            self.assertIn("PYLDAPCAGE_URL_UNTRUSTED_HOST", codes(report))
 
     def test_nested_max_findings_zero_remains_fail_closed(self):
         report = audit_ldap_url("ldaps://example.com/dc=x??sub?(uid=*)", {"max_findings": 0})
